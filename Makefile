@@ -1,4 +1,4 @@
-MODULES = inverter alu
+MODULES = inverter alu regfile
 
 all: $(MODULES:%=run-%)
 
