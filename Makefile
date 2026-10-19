@@ -1,4 +1,4 @@
-MODULES = inverter alu regfile immgen
+MODULES = inverter alu regfile immgen control
 
 all: $(MODULES:%=run-%)
 
