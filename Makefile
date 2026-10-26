@@ -1,6 +1,6 @@
 MODULES = inverter alu regfile immgen control
 
-all: $(MODULES:%=run-%)
+all: $(MODULES:%=run-%) run-dmem
 
 run-%: rtl/%.v tb/tb_%.v
 	mkdir -p build
