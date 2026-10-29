@@ -1,6 +1,6 @@
 MODULES = inverter alu regfile immgen control
 
-all: $(MODULES:%=run-%) run-dmem
+all: $(MODULES:%=run-%) run-cpu run-dmem
 
 run-%: rtl/%.v tb/tb_%.v
 	mkdir -p build
@@ -10,3 +10,10 @@ run-%: rtl/%.v tb/tb_%.v
 wave-%:
 	gtkwave build/$*.vcd
 
+CPU_RTL = $(addprefix rtl/,cpu.v imem.v dmem.v branch_compare.v control.v immgen.v regfile.v alu.v)
+
+.PHONY: all run-cpu
+run-cpu: $(CPU_RTL) tb/tb_cpu.v program.hex
+	mkdir -p build
+	iverilog -s tb_cpu -o build/cpu.vvp $(CPU_RTL) tb/tb_cpu.v
+	vvp build/cpu.vvp
