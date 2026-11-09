@@ -159,6 +159,271 @@ static void release(Assembly *assembly)
     free(assembly->statements);
 }
 
+typedef struct {
+    char *name;
+    char *operands[3];
+    unsigned count;
+} Operation;
+
+static Operation parse_operation(const Assembly *assembly, char *text)
+{
+    Operation op = {.name = text};
+    while (*text && !isspace((unsigned char)*text))
+        ++text;
+    if (*text)
+        *text++ = '\0';
+    text = trim(text);
+    while (*text) {
+        if (op.count == 3)
+            error(assembly, "too many operands", op.name);
+        char *comma = strchr(text, ',');
+        if (comma)
+            *comma = '\0';
+        op.operands[op.count++] = trim(text);
+        if (!*op.operands[op.count - 1])
+            error(assembly, "empty operand", op.name);
+        if (!comma)
+            break;
+        text = trim(comma + 1);
+        if (!*text)
+            error(assembly, "empty operand", op.name);
+    }
+    return op;
+}
+
+static void expect(const Assembly *assembly, Operation op, unsigned count)
+{
+    if (op.count != count)
+        error(assembly, "wrong number of operands", op.name);
+}
+
+static bool parse_number(const char *text, int64_t *value)
+{
+    char *end;
+    errno = 0;
+    const char *digits = text + (*text == '+' || *text == '-');
+    int base = digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X') ? 16 : 10;
+    *value = strtoimax(text, &end, base);
+    return end != text && !*end && !errno;
+}
+
+static int64_t number(const Assembly *assembly, const char *text)
+{
+    int64_t value;
+    if (!parse_number(text, &value))
+        error(assembly, "invalid integer", text);
+    return value;
+}
+
+static uint32_t field(const Assembly *assembly, int64_t value, int64_t min,
+                      int64_t max, uint32_t mask)
+{
+    if (value < min || value > max)
+        error(assembly, "immediate out of range", NULL);
+    return (uint32_t)value & mask;
+}
+
+static uint32_t reg(const Assembly *assembly, const char *name)
+{
+    static const char *const aliases[] = {
+        "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
+        "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+        "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
+        "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"
+    };
+    const char *digits = name + 1;
+    if (*name == 'x' && isdigit((unsigned char)*digits) &&
+        (!digits[1] || (digits[0] != '0' && isdigit((unsigned char)digits[1]) && !digits[2]))) {
+        int64_t value = number(assembly, digits);
+        if (value <= 31)
+            return (uint32_t)value;
+    }
+    for (uint32_t i = 0; i < sizeof aliases / sizeof *aliases; ++i) {
+        if (!strcmp(name, aliases[i]))
+            return i;
+    }
+    if (!strcmp(name, "fp"))
+        return 8;
+    error(assembly, "invalid register", name);
+    return 0;
+}
+
+static void memory_operand(const Assembly *assembly, char *text, uint32_t *base,
+                           int64_t *offset)
+{
+    char *open = strchr(text, '(');
+    char *close = open ? strchr(open + 1, ')') : NULL;
+    if (!close || close[1])
+        error(assembly, "expected offset(register)", text);
+    *open = *close = '\0';
+    *base = reg(assembly, trim(open + 1));
+    char *displacement = trim(text);
+    *offset = *displacement ? number(assembly, displacement) : 0;
+}
+
+static uint32_t relative(const Assembly *assembly, const char *text, uint32_t pc,
+                         unsigned bits)
+{
+    int64_t value;
+    if (!parse_number(text, &value)) {
+        const Label *label = find_label(assembly, text);
+        if (!label)
+            error(assembly, "undefined label", text);
+        value = (int64_t)label->address - pc;
+    }
+    if (value % 2)
+        error(assembly, "branch or jump offset must be even", text);
+    int64_t limit = INT64_C(1) << (bits - 1);
+    return field(assembly, value, -limit, limit - 1, (uint32_t)(2 * limit - 1));
+}
+
+typedef enum { R, I, SHIFT, LOAD, STORE, BRANCH, U, J, JALR } Format;
+
+typedef struct {
+    const char *name;
+    Format format;
+    uint32_t opcode, funct3, funct7;
+} Instruction;
+
+static const Instruction instructions[] = {
+    {"add", R, 0x33, 0, 0}, {"sub", R, 0x33, 0, 0x20},
+    {"sll", R, 0x33, 1, 0}, {"slt", R, 0x33, 2, 0},
+    {"sltu", R, 0x33, 3, 0}, {"xor", R, 0x33, 4, 0},
+    {"srl", R, 0x33, 5, 0}, {"sra", R, 0x33, 5, 0x20},
+    {"or", R, 0x33, 6, 0}, {"and", R, 0x33, 7, 0},
+    {"addi", I, 0x13, 0, 0}, {"slti", I, 0x13, 2, 0},
+    {"sltiu", I, 0x13, 3, 0}, {"xori", I, 0x13, 4, 0},
+    {"ori", I, 0x13, 6, 0}, {"andi", I, 0x13, 7, 0},
+    {"slli", SHIFT, 0x13, 1, 0}, {"srli", SHIFT, 0x13, 5, 0},
+    {"srai", SHIFT, 0x13, 5, 0x20},
+    {"lb", LOAD, 0x03, 0, 0}, {"lh", LOAD, 0x03, 1, 0},
+    {"lw", LOAD, 0x03, 2, 0}, {"lbu", LOAD, 0x03, 4, 0},
+    {"lhu", LOAD, 0x03, 5, 0},
+    {"sb", STORE, 0x23, 0, 0}, {"sh", STORE, 0x23, 1, 0},
+    {"sw", STORE, 0x23, 2, 0},
+    {"beq", BRANCH, 0x63, 0, 0}, {"bne", BRANCH, 0x63, 1, 0},
+    {"blt", BRANCH, 0x63, 4, 0}, {"bge", BRANCH, 0x63, 5, 0},
+    {"bltu", BRANCH, 0x63, 6, 0}, {"bgeu", BRANCH, 0x63, 7, 0},
+    {"lui", U, 0x37, 0, 0}, {"auipc", U, 0x17, 0, 0},
+    {"jal", J, 0x6f, 0, 0}, {"jalr", JALR, 0x67, 0, 0}
+};
+
+static uint32_t encode_instruction(const Assembly *assembly, Operation op,
+                                   const Instruction *inst, uint32_t pc)
+{
+    char **args = op.operands;
+    uint32_t base = inst->opcode | (inst->funct3 << 12) | (inst->funct7 << 25);
+    uint32_t rd, rs1, rs2, imm;
+    int64_t offset;
+
+    switch (inst->format) {
+    case R:
+        expect(assembly, op, 3);
+        rd = reg(assembly, args[0]);
+        rs1 = reg(assembly, args[1]);
+        rs2 = reg(assembly, args[2]);
+        return base | (rd << 7) | (rs1 << 15) | (rs2 << 20);
+    case I:
+    case SHIFT:
+        expect(assembly, op, 3);
+        rd = reg(assembly, args[0]);
+        rs1 = reg(assembly, args[1]);
+        offset = number(assembly, args[2]);
+        imm = inst->format == SHIFT ? field(assembly, offset, 0, 31, 31)
+                                    : field(assembly, offset, -2048, 2047, 0xfff);
+        return base | (rd << 7) | (rs1 << 15) | (imm << 20);
+    case LOAD:
+    case JALR:
+        if (inst->format == JALR && op.count == 3) {
+            rs1 = reg(assembly, args[1]);
+            offset = number(assembly, args[2]);
+        } else {
+            expect(assembly, op, 2);
+            memory_operand(assembly, args[1], &rs1, &offset);
+        }
+        rd = reg(assembly, args[0]);
+        imm = field(assembly, offset, -2048, 2047, 0xfff);
+        return base | (rd << 7) | (rs1 << 15) | (imm << 20);
+    case STORE:
+        expect(assembly, op, 2);
+        rs2 = reg(assembly, args[0]);
+        memory_operand(assembly, args[1], &rs1, &offset);
+        imm = field(assembly, offset, -2048, 2047, 0xfff);
+        return base | ((imm & 31) << 7) | (rs1 << 15) | (rs2 << 20) | ((imm >> 5) << 25);
+    case BRANCH:
+        expect(assembly, op, 3);
+        rs1 = reg(assembly, args[0]);
+        rs2 = reg(assembly, args[1]);
+        imm = relative(assembly, args[2], pc, 13);
+        return base | ((imm & 0x800) >> 4) | ((imm & 0x1e) << 7) |
+               (rs1 << 15) | (rs2 << 20) | ((imm & 0x7e0) << 20) | ((imm & 0x1000) << 19);
+    case U:
+        expect(assembly, op, 2);
+        rd = reg(assembly, args[0]);
+        imm = field(assembly, number(assembly, args[1]), -524288, 1048575, 0xfffff);
+        return base | (rd << 7) | (imm << 12);
+    case J:
+        expect(assembly, op, 2);
+        rd = reg(assembly, args[0]);
+        imm = relative(assembly, args[1], pc, 21);
+        return base | (rd << 7) | (imm & 0xff000) | ((imm & 0x800) << 9) |
+               ((imm & 0x7fe) << 20) | ((imm & 0x100000) << 11);
+    }
+    abort();
+}
+
+static uint32_t fence_mask(const Assembly *assembly, const char *text)
+{
+    uint32_t mask = 0;
+    for (const char *c = text; *c; ++c) {
+        const char *flags = "wroi";
+        const char *flag = strchr(flags, *c);
+        if (!flag || (mask & (1u << (flag - flags))))
+            error(assembly, "invalid fence flags", text);
+        mask |= 1u << (flag - flags);
+    }
+    return mask;
+}
+
+static uint32_t encode(const Assembly *assembly, Operation op, uint32_t pc)
+{
+    if (!strcmp(op.name, ".word")) {
+        expect(assembly, op, 1);
+        const Label *label = find_label(assembly, op.operands[0]);
+        if (label)
+            return label->address;
+        return field(assembly, number(assembly, op.operands[0]), INT32_MIN,
+                     UINT32_MAX, UINT32_MAX);
+    }
+    if (!strcmp(op.name, "fence")) {
+        if (!op.count)
+            return 0x0ff0000f;
+        expect(assembly, op, 2);
+        return 0x0f | (fence_mask(assembly, op.operands[0]) << 24) |
+                      (fence_mask(assembly, op.operands[1]) << 20);
+    }
+    if (!strcmp(op.name, "ecall") || !strcmp(op.name, "ebreak")) {
+        expect(assembly, op, 0);
+        return !strcmp(op.name, "ecall") ? 0x00000073 : 0x00100073;
+    }
+    for (size_t i = 0; i < sizeof instructions / sizeof *instructions; ++i) {
+        if (!strcmp(op.name, instructions[i].name))
+            return encode_instruction(assembly, op, &instructions[i], pc);
+    }
+    error(assembly, "unknown instruction or directive", op.name);
+    return 0;
+}
+
+static void second_pass(Assembly *assembly, FILE *output)
+{
+    for (size_t i = 0; i < assembly->statement_count; ++i) {
+        Statement *statement = &assembly->statements[i];
+        assembly->line = statement->line;
+        Operation op = parse_operation(assembly, statement->text);
+        fprintf(output, "%08" PRIx32 "\n", encode(assembly, op, statement->address));
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -173,8 +438,7 @@ int main(int argc, char **argv)
     Assembly assembly = {.path = argv[1]};
     first_pass(&assembly, input);
     fclose(input);
-    for (size_t i = 0; i < assembly.label_count; ++i)
-        printf("%s %08" PRIx32 "\n", assembly.labels[i].name, assembly.labels[i].address);
+    second_pass(&assembly, stdout);
     release(&assembly);
     return EXIT_SUCCESS;
 }
