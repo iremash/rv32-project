@@ -106,12 +106,7 @@ static void add_label(Assembly *assembly, char *name)
     assembly->labels[assembly->label_count++] = (Label){copy(name), assembly->address};
 }
 
-static unsigned statement_words(Assembly *assembly, char *text)
-{
-    if (*text == '.' && strncmp(text, ".word", 5) != 0)
-        error(assembly, "unsupported directive", text);
-    return 1;
-}
+static unsigned statement_words(Assembly *assembly, const char *text);
 
 static void first_pass(Assembly *assembly, FILE *input)
 {
@@ -213,6 +208,31 @@ static int64_t number(const Assembly *assembly, const char *text)
     if (!parse_number(text, &value))
         error(assembly, "invalid integer", text);
     return value;
+}
+
+static int64_t li_value(const Assembly *assembly, Operation op)
+{
+    expect(assembly, op, 2);
+    int64_t value = number(assembly, op.operands[1]);
+    if (value < INT32_MIN || value > UINT32_MAX)
+        error(assembly, "li constant out of range", op.operands[1]);
+    return value > INT32_MAX ? value - (INT64_C(1) << 32) : value;
+}
+
+static bool small_immediate(int64_t value)
+{
+    return value >= -2048 && value <= 2047;
+}
+
+static unsigned statement_words(Assembly *assembly, const char *text)
+{
+    char *buffer = copy(text);
+    Operation op = parse_operation(assembly, buffer);
+    unsigned words = 1;
+    if (!strcmp(op.name, "li"))
+        words = small_immediate(li_value(assembly, op)) ? 1 : 2;
+    free(buffer);
+    return words;
 }
 
 static uint32_t field(const Assembly *assembly, int64_t value, int64_t min,
@@ -414,13 +434,53 @@ static uint32_t encode(const Assembly *assembly, Operation op, uint32_t pc)
     return 0;
 }
 
+static void encode_operation(const Assembly *assembly, Operation op, uint32_t pc,
+                             uint32_t words[2])
+{
+    char **args = op.operands;
+    if (!strcmp(op.name, "li")) {
+        int64_t value = li_value(assembly, op);
+        uint32_t rd = reg(assembly, args[0]);
+        uint32_t bits = (uint32_t)value;
+        if (small_immediate(value)) {
+            words[0] = 0x13 | (rd << 7) | ((bits & 0xfff) << 20);
+        } else {
+            // ADDI sign-extends its low 12 bits, so round the LUI field up.
+            words[0] = 0x37 | (rd << 7) | ((bits + 0x800u) & 0xfffff000u);
+            words[1] = 0x13 | (rd << 7) | (rd << 15) | ((bits & 0xfff) << 20);
+        }
+        return;
+    }
+    if (!strcmp(op.name, "nop")) {
+        expect(assembly, op, 0);
+        op = (Operation){"addi", {"zero", "zero", "0"}, 3};
+    } else if (!strcmp(op.name, "mv")) {
+        expect(assembly, op, 2);
+        op = (Operation){"addi", {args[0], args[1], "0"}, 3};
+    } else if (!strcmp(op.name, "j")) {
+        expect(assembly, op, 1);
+        op = (Operation){"jal", {"zero", args[0]}, 2};
+    } else if (!strcmp(op.name, "ret")) {
+        expect(assembly, op, 0);
+        op = (Operation){"jalr", {"zero", "ra", "0"}, 3};
+    } else if (!strcmp(op.name, "beqz") || !strcmp(op.name, "bnez")) {
+        expect(assembly, op, 2);
+        char *branch = !strcmp(op.name, "beqz") ? "beq" : "bne";
+        op = (Operation){branch, {args[0], "zero", args[1]}, 3};
+    }
+    words[0] = encode(assembly, op, pc);
+}
+
 static void second_pass(Assembly *assembly, FILE *output)
 {
     for (size_t i = 0; i < assembly->statement_count; ++i) {
         Statement *statement = &assembly->statements[i];
         assembly->line = statement->line;
         Operation op = parse_operation(assembly, statement->text);
-        fprintf(output, "%08" PRIx32 "\n", encode(assembly, op, statement->address));
+        uint32_t words[2];
+        encode_operation(assembly, op, statement->address, words);
+        for (unsigned word = 0; word < statement->words; ++word)
+            fprintf(output, "%08" PRIx32 "\n", words[word]);
     }
 }
 
