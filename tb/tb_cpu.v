@@ -1,8 +1,8 @@
 `timescale 1ns/1ps
-module tb_cpu;
+module tb_cpu #(parameter PROGRAM = "program.hex");
   reg clk = 0;
   reg reset = 1;
-  cpu dut(.clk(clk), .reset(reset));
+  cpu #(.PROGRAM(PROGRAM)) dut(.clk(clk), .reset(reset));
 
   task tick;
     begin

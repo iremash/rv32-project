@@ -23,3 +23,24 @@ test-cpu: $(CPU_RTL) tb/tb_rv32i.v programs/rv32i.hex
 	mkdir -p build
 	iverilog -s tb_rv32i -o build/rv32i.vvp $(CPU_RTL) tb/tb_rv32i.v
 	vvp build/rv32i.vvp
+
+.PHONY: assembler test-assembler
+assembler: build/rv32as
+
+build/rv32as: assembler/rv32as.c
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -pedantic $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+build/assembler-program.hex: asm/smoke.s build/rv32as
+	build/rv32as $< $@
+
+build/assembler-reference.hex: program.hex
+	mkdir -p build
+	awk '/^@ff$$/ { while (address < 255) { print "00000000"; ++address } next } { print; ++address }' $< > $@
+
+test-assembler: build/assembler-program.hex build/assembler-reference.hex
+	cmp build/assembler-reference.hex build/assembler-program.hex
+	build/rv32as assembler/tests/pseudo.s build/assembler-pseudo.hex
+	cmp assembler/tests/pseudo.hex build/assembler-pseudo.hex
+	iverilog -s tb_cpu -Ptb_cpu.PROGRAM='"build/assembler-program.hex"' -o build/assembler-cpu.vvp $(CPU_RTL) tb/tb_cpu.v
+	vvp build/assembler-cpu.vvp

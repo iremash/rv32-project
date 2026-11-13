@@ -231,6 +231,13 @@ static unsigned statement_words(Assembly *assembly, const char *text)
     unsigned words = 1;
     if (!strcmp(op.name, "li"))
         words = small_immediate(li_value(assembly, op)) ? 1 : 2;
+    if (!strcmp(op.name, ".org")) {
+        expect(assembly, op, 1);
+        int64_t target = number(assembly, op.operands[0]);
+        if (target < assembly->address || target > UINT32_MAX || target % 4)
+            error(assembly, ".org requires a forward, word-aligned address", op.operands[0]);
+        words = ((uint32_t)target - assembly->address) / 4;
+    }
     free(buffer);
     return words;
 }
@@ -477,6 +484,11 @@ static void second_pass(Assembly *assembly, FILE *output)
         Statement *statement = &assembly->statements[i];
         assembly->line = statement->line;
         Operation op = parse_operation(assembly, statement->text);
+        if (!strcmp(op.name, ".org")) {
+            for (unsigned word = 0; word < statement->words; ++word)
+                fputs("00000000\n", output);
+            continue;
+        }
         uint32_t words[2];
         encode_operation(assembly, op, statement->address, words);
         for (unsigned word = 0; word < statement->words; ++word)
@@ -484,10 +496,43 @@ static void second_pass(Assembly *assembly, FILE *output)
     }
 }
 
+static void output_error(const char *path)
+{
+    perror(path);
+    exit(EXIT_FAILURE);
+}
+
+static void write_hex(Assembly *assembly, const char *path)
+{
+    // Validate the entire source before opening the destination.
+    FILE *image = tmpfile();
+    if (!image)
+        output_error("tmpfile");
+    second_pass(assembly, image);
+    if (ferror(image) || fflush(image) == EOF || fseek(image, 0, SEEK_SET))
+        output_error("temporary image");
+
+    FILE *output = path ? fopen(path, "w") : stdout;
+    if (!output)
+        output_error(path);
+    const char *destination = path ? path : "stdout";
+    char buffer[4096];
+    size_t size;
+    while ((size = fread(buffer, 1, sizeof buffer, image)) != 0) {
+        if (fwrite(buffer, 1, size, output) != size)
+            output_error(destination);
+    }
+    if (ferror(image))
+        output_error("temporary image");
+    fclose(image);
+    if (fclose(output) == EOF)
+        output_error(destination);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s input.s\n", argv[0]);
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "usage: %s input.s [output.hex]\n", argv[0]);
         return EXIT_FAILURE;
     }
     FILE *input = fopen(argv[1], "r");
@@ -498,7 +543,7 @@ int main(int argc, char **argv)
     Assembly assembly = {.path = argv[1]};
     first_pass(&assembly, input);
     fclose(input);
-    second_pass(&assembly, stdout);
+    write_hex(&assembly, argc == 3 ? argv[2] : NULL);
     release(&assembly);
     return EXIT_SUCCESS;
 }
