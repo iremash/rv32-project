@@ -1,7 +1,11 @@
 module cpu #(
-  parameter PROGRAM = "program.hex"
+  parameter PROGRAM = "program.hex",
+  parameter MMIO_ENABLE = 0
 )(
-  input clk, reset
+  input clk, reset,
+  output [31:0] mmio_addr, mmio_write_data,
+  output mmio_read, mmio_write,
+  input [31:0] mmio_read_data
 );
   reg [31:0] pc;
   reg [31:0] pc_next;
@@ -15,6 +19,34 @@ module cpu #(
   wire [3:0] alu_op;
   wire [1:0] wb_sel;
   wire [31:0] alu_result, mem_data;
+  wire [31:0] ram_data;
+  wire peripheral = MMIO_ENABLE && alu_result[31:28] == 4'h1;
+  wire access_enabled = !reset && !trapped;
+  wire mmio_aligned = alu_result[1:0] == 2'b00;
+  wire valid_load = funct3 == 3'b000 || funct3 == 3'b001 || funct3 == 3'b010 ||
+                    funct3 == 3'b100 || funct3 == 3'b101;
+  wire valid_store = funct3 == 3'b000 || funct3 == 3'b001 || funct3 == 3'b010;
+  reg [31:0] peripheral_data;
+  assign mmio_addr = alu_result;
+  assign mmio_write_data = rs2_data;
+  assign mmio_read = peripheral && access_enabled && mmio_aligned && mem_read && valid_load;
+  assign mmio_write = peripheral && access_enabled && mmio_aligned && mem_write && valid_store;
+  assign mem_data = peripheral ? peripheral_data : ram_data;
+
+  always @(*) begin
+    peripheral_data = 32'd0;
+    if (mmio_read) begin
+      case (funct3)
+        3'b000: peripheral_data = {{24{mmio_read_data[7]}}, mmio_read_data[7:0]};
+        3'b001: peripheral_data = {{16{mmio_read_data[15]}}, mmio_read_data[15:0]};
+        3'b010: peripheral_data = mmio_read_data;
+        3'b100: peripheral_data = {24'd0, mmio_read_data[7:0]};
+        3'b101: peripheral_data = {16'd0, mmio_read_data[15:0]};
+        default: begin end
+      endcase
+    end
+  end
+
   reg [31:0] writeback;
   wire equal, less_signed, less_unsigned;
   reg branch_condition;
@@ -56,8 +88,9 @@ module cpu #(
     .op(alu_op), .y(alu_result)
   );
   dmem data_memory(
-    .clk(clk), .mem_read(mem_read), .mem_write(mem_write && !reset && !trapped),
-    .funct3(funct3), .addr(alu_result), .write_data(rs2_data), .read_data(mem_data)
+    .clk(clk), .mem_read(mem_read && !peripheral),
+    .mem_write(mem_write && access_enabled && !peripheral),
+    .funct3(funct3), .addr(alu_result), .write_data(rs2_data), .read_data(ram_data)
   );
   branch_compare compare(
     .rs1(rs1_data), .rs2(rs2_data), .equal(equal),
