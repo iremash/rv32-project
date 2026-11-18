@@ -2,12 +2,14 @@ module soc #(
   parameter PROGRAM = "program.hex",
   parameter CLK_HZ = 27000000
 )(
-  input clk, reset,
+  input clk, reset, uart_rx_pin,
   output uart_tx_pin
 );
   localparam UART_CLKS_PER_BIT = (CLK_HZ + 57600) / 115200;
   localparam [31:0] UART_TX = 32'h10000000, UART_STATUS = 32'h10000004;
-  wire tx_busy;
+  localparam [31:0] UART_RX = 32'h10000008;
+  wire tx_busy, rx_ready;
+  wire [7:0] rx_data;
 
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
@@ -23,11 +25,17 @@ module soc #(
     .data(write_data[7:0]), .tx(uart_tx_pin), .busy(tx_busy)
   );
 
+  uart_rx #(.CLKS_PER_BIT(UART_CLKS_PER_BIT)) receiver(
+    .clk(clk), .reset(reset), .rx(uart_rx_pin),
+    .consume(mmio_read && addr == UART_RX), .data(rx_data), .ready(rx_ready)
+  );
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
       case (addr)
-        UART_STATUS: read_data = {31'd0, tx_busy};
+        UART_STATUS: read_data = {30'd0, rx_ready, tx_busy};
+        UART_RX: read_data = {24'd0, rx_data};
         default: begin end
       endcase
     end
