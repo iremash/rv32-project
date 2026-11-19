@@ -3,13 +3,16 @@ module soc #(
   parameter CLK_HZ = 27000000
 )(
   input clk, reset, uart_rx_pin,
-  output uart_tx_pin
+  output uart_tx_pin,
+  output [5:0] led_n
 );
   localparam UART_CLKS_PER_BIT = (CLK_HZ + 57600) / 115200;
   localparam [31:0] UART_TX = 32'h10000000, UART_STATUS = 32'h10000004;
   localparam [31:0] UART_RX = 32'h10000008;
   wire tx_busy, rx_ready;
   wire [7:0] rx_data;
+  localparam [31:0] GPIO_LEDS = 32'h1000000c;
+  reg [5:0] leds;
 
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
@@ -30,12 +33,21 @@ module soc #(
     .consume(mmio_read && addr == UART_RX), .data(rx_data), .ready(rx_ready)
   );
 
+  assign led_n = ~leds;
+  always @(posedge clk) begin
+    if (reset)
+      leds <= 0;
+    else if (mmio_write && addr == GPIO_LEDS)
+      leds <= write_data[5:0];
+  end
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
       case (addr)
         UART_STATUS: read_data = {30'd0, rx_ready, tx_busy};
         UART_RX: read_data = {24'd0, rx_data};
+        GPIO_LEDS: read_data = {26'd0, leds};
         default: begin end
       endcase
     end
