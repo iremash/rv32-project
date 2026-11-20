@@ -13,6 +13,8 @@ module soc #(
   wire [7:0] rx_data;
   localparam [31:0] GPIO_LEDS = 32'h1000000c;
   reg [5:0] leds;
+  localparam [31:0] TIMER_MS = 32'h10000010;
+  wire [31:0] milliseconds;
 
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
@@ -41,6 +43,10 @@ module soc #(
       leds <= write_data[5:0];
   end
 
+  timer_ms #(.CLKS_PER_MS(CLK_HZ / 1000)) timer(
+    .clk(clk), .reset(reset), .milliseconds(milliseconds)
+  );
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
@@ -48,6 +54,7 @@ module soc #(
         UART_STATUS: read_data = {30'd0, rx_ready, tx_busy};
         UART_RX: read_data = {24'd0, rx_data};
         GPIO_LEDS: read_data = {26'd0, leds};
+        TIMER_MS: read_data = milliseconds;
         default: begin end
       endcase
     end
