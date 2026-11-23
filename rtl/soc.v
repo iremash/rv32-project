@@ -3,7 +3,7 @@ module soc #(
   parameter CLK_HZ = 27000000
 )(
   input clk, reset, uart_rx_pin,
-  output uart_tx_pin,
+  output uart_tx_pin, pwm_pin,
   output [5:0] led_n
 );
   localparam UART_CLKS_PER_BIT = (CLK_HZ + 57600) / 115200;
@@ -15,6 +15,8 @@ module soc #(
   reg [5:0] leds;
   localparam [31:0] TIMER_MS = 32'h10000010;
   wire [31:0] milliseconds;
+  localparam [31:0] PWM_DUTY = 32'h10000014;
+  reg [7:0] duty;
 
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
@@ -47,6 +49,15 @@ module soc #(
     .clk(clk), .reset(reset), .milliseconds(milliseconds)
   );
 
+  always @(posedge clk) begin
+    if (reset)
+      duty <= 0;
+    else if (mmio_write && addr == PWM_DUTY)
+      duty <= write_data[7:0];
+  end
+
+  pwm pulse_width_modulator(.clk(clk), .reset(reset), .duty(duty), .pin(pwm_pin));
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
@@ -55,6 +66,7 @@ module soc #(
         UART_RX: read_data = {24'd0, rx_data};
         GPIO_LEDS: read_data = {26'd0, leds};
         TIMER_MS: read_data = milliseconds;
+        PWM_DUTY: read_data = {24'd0, duty};
         default: begin end
       endcase
     end
