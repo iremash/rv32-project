@@ -3,6 +3,7 @@ module soc #(
   parameter CLK_HZ = 27000000
 )(
   input clk, reset, uart_rx_pin,
+  input [1:0] buttons_n,
   output uart_tx_pin, pwm_pin,
   output [5:0] led_n
 );
@@ -17,6 +18,8 @@ module soc #(
   wire [31:0] milliseconds;
   localparam [31:0] PWM_DUTY = 32'h10000014;
   reg [7:0] duty;
+  localparam [31:0] BUTTONS = 32'h10000018;
+  wire [1:0] pressed;
 
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
@@ -58,6 +61,15 @@ module soc #(
 
   pwm pulse_width_modulator(.clk(clk), .reset(reset), .duty(duty), .pin(pwm_pin));
 
+  genvar button;
+  generate
+    for (button = 0; button < 2; button = button + 1) begin : button_inputs
+      debounce_button #(.STABLE_CLKS(15 * (CLK_HZ / 1000))) filter(
+        .clk(clk), .reset(reset), .pin_n(buttons_n[button]), .pressed(pressed[button])
+      );
+    end
+  endgenerate
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
@@ -67,6 +79,7 @@ module soc #(
         GPIO_LEDS: read_data = {26'd0, leds};
         TIMER_MS: read_data = milliseconds;
         PWM_DUTY: read_data = {24'd0, duty};
+        BUTTONS: read_data = {30'd0, pressed};
         default: begin end
       endcase
     end
