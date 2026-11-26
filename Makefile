@@ -44,3 +44,13 @@ test-assembler: build/assembler-program.hex build/assembler-reference.hex
 	cmp assembler/tests/pseudo.hex build/assembler-pseudo.hex
 	iverilog -s tb_cpu -Ptb_cpu.PROGRAM='"build/assembler-program.hex"' -o build/assembler-cpu.vvp $(CPU_RTL) tb/tb_cpu.v
 	vvp build/assembler-cpu.vvp
+
+MMIO_RTL = $(addprefix rtl/,soc.v uart_tx.v uart_rx.v timer_ms.v pwm.v debounce_button.v)
+
+.PHONY: test-mmio
+build/mmio.hex: asm/mmio.s build/rv32as
+	build/rv32as $< $@
+
+test-mmio: build/mmio.hex $(CPU_RTL) $(MMIO_RTL) tb/tb_mmio.v
+	iverilog -s tb_mmio -o build/mmio.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_mmio.v
+	vvp build/mmio.vvp

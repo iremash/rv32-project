@@ -5,22 +5,24 @@ module soc #(
   input clk, reset, uart_rx_pin,
   input [1:0] buttons_n,
   output uart_tx_pin, pwm_pin,
+  output reg buzzer,
   output [5:0] led_n
 );
   localparam UART_CLKS_PER_BIT = (CLK_HZ + 57600) / 115200;
   localparam [31:0] UART_TX = 32'h10000000, UART_STATUS = 32'h10000004;
   localparam [31:0] UART_RX = 32'h10000008;
+  localparam [31:0] GPIO_LEDS = 32'h1000000c;
+  localparam [31:0] TIMER_MS = 32'h10000010;
+  localparam [31:0] PWM_DUTY = 32'h10000014;
+  localparam [31:0] BUTTONS = 32'h10000018;
+  localparam [31:0] BUZZER = 32'h1000001c;
+
   wire tx_busy, rx_ready;
   wire [7:0] rx_data;
-  localparam [31:0] GPIO_LEDS = 32'h1000000c;
   reg [5:0] leds;
-  localparam [31:0] TIMER_MS = 32'h10000010;
   wire [31:0] milliseconds;
-  localparam [31:0] PWM_DUTY = 32'h10000014;
   reg [7:0] duty;
-  localparam [31:0] BUTTONS = 32'h10000018;
   wire [1:0] pressed;
-
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
   reg [31:0] read_data;
@@ -70,6 +72,13 @@ module soc #(
     end
   endgenerate
 
+  always @(posedge clk) begin
+    if (reset)
+      buzzer <= 1'b0;
+    else if (mmio_write && addr == BUZZER)
+      buzzer <= write_data[0];
+  end
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
@@ -80,6 +89,7 @@ module soc #(
         TIMER_MS: read_data = milliseconds;
         PWM_DUTY: read_data = {24'd0, duty};
         BUTTONS: read_data = {30'd0, pressed};
+        BUZZER: read_data = {31'd0, buzzer};
         default: begin end
       endcase
     end
