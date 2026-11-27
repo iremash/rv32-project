@@ -1,6 +1,7 @@
 module soc #(
   parameter PROGRAM = "program.hex",
-  parameter CLK_HZ = 27000000
+  parameter CLK_HZ = 27000000,
+  parameter SYNC_DMEM = 0
 )(
   input clk, reset, uart_rx_pin,
   input [1:0] buttons_n,
@@ -27,7 +28,7 @@ module soc #(
   wire mmio_read, mmio_write;
   reg [31:0] read_data;
 
-  cpu #(.PROGRAM(PROGRAM), .MMIO_ENABLE(1)) core(
+  cpu #(.PROGRAM(PROGRAM), .MMIO_ENABLE(1), .SYNC_DMEM(SYNC_DMEM)) core(
     .clk(clk), .reset(reset), .mmio_addr(addr), .mmio_write_data(write_data),
     .mmio_read(mmio_read), .mmio_write(mmio_write), .mmio_read_data(read_data)
   );

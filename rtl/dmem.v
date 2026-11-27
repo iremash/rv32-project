@@ -1,5 +1,6 @@
 module dmem #(
-  parameter ADDR_BITS = 8
+  parameter ADDR_BITS = 8,
+  parameter SYNC_READ = 0
 )(
   input clk,
   input mem_read, mem_write,
@@ -7,11 +8,24 @@ module dmem #(
   input [31:0] addr, write_data,
   output reg [31:0] read_data
 );
-  reg [31:0] mem [0:(1 << ADDR_BITS)-1];
+  (* ram_style = SYNC_READ ? "block" : "auto" *) reg [31:0] mem [0:(1 << ADDR_BITS)-1];
   wire [ADDR_BITS-1:0] index = addr[ADDR_BITS+1:2];
   wire [1:0] byte_offset = addr[1:0];
   wire in_range = (addr[31:ADDR_BITS+2] == 0);
-  wire [31:0] word_data = mem[index];
+  wire [31:0] word_data;
+
+  generate
+    if (SYNC_READ) begin : synchronous
+      reg [31:0] sampled_word;
+      always @(posedge clk) begin
+        if (mem_read)
+          sampled_word <= mem[index];
+      end
+      assign word_data = sampled_word;
+    end else begin : asynchronous
+      assign word_data = mem[index];
+    end
+  endgenerate
   wire [7:0] selected_byte = word_data[8 * byte_offset +: 8];
   wire [15:0] selected_half = word_data[16 * byte_offset[1] +: 16];
 

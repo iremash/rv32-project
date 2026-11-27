@@ -1,6 +1,7 @@
 module cpu #(
   parameter PROGRAM = "program.hex",
-  parameter MMIO_ENABLE = 0
+  parameter MMIO_ENABLE = 0,
+  parameter SYNC_DMEM = 0
 )(
   input clk, reset,
   output [31:0] mmio_addr, mmio_write_data,
@@ -22,6 +23,17 @@ module cpu #(
   wire [31:0] ram_data;
   wire peripheral = MMIO_ENABLE && alu_result[31:28] == 4'h1;
   wire access_enabled = !reset && !trapped;
+  wire ram_load = mem_read && !peripheral;
+  reg load_pending;
+  // Keep the load instruction in place while synchronous RAM captures its address.
+  wire wait_for_ram = SYNC_DMEM && ram_load && !load_pending;
+
+  always @(posedge clk) begin
+    if (reset)
+      load_pending <= 1'b0;
+    else
+      load_pending <= access_enabled && wait_for_ram;
+  end
   wire mmio_aligned = alu_result[1:0] == 2'b00;
   wire valid_load = funct3 == 3'b000 || funct3 == 3'b001 || funct3 == 3'b010 ||
                     funct3 == 3'b100 || funct3 == 3'b101;
@@ -64,7 +76,7 @@ module cpu #(
       if (environment_call || breakpoint) begin
         trapped    <= 1'b1;
         trap_cause <= breakpoint ? 4'd3 : 4'd11;
-      end else begin
+      end else if (!wait_for_ram) begin
         pc <= pc_next;
       end
     end
@@ -79,7 +91,7 @@ module cpu #(
     .wb_sel(wb_sel), .branch(branch), .jump(jump), .jalr(jalr)
   );
   regfile registers(
-    .clk(clk), .we(reg_write && !reset && !trapped),
+    .clk(clk), .we(reg_write && access_enabled && !wait_for_ram),
     .rs1(inst[19:15]), .rs2(inst[24:20]), .rd(inst[11:7]),
     .wd(writeback), .rd1(rs1_data), .rd2(rs2_data)
   );
@@ -87,8 +99,8 @@ module cpu #(
     .a(alu_a_sel ? pc : rs1_data), .b(alu_b_sel ? imm : rs2_data),
     .op(alu_op), .y(alu_result)
   );
-  dmem data_memory(
-    .clk(clk), .mem_read(mem_read && !peripheral),
+  dmem #(.SYNC_READ(SYNC_DMEM)) data_memory(
+    .clk(clk), .mem_read(ram_load),
     .mem_write(mem_write && access_enabled && !peripheral),
     .funct3(funct3), .addr(alu_result), .write_data(rs2_data), .read_data(ram_data)
   );
