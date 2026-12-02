@@ -12,7 +12,7 @@ module tb_mmio;
   reg reached_led_on = 0, reached_buzzer_on = 0;
   integer i;
 
-  soc #(.PROGRAM("build/mmio.hex")) dut(
+  soc #(.PROGRAM("build/mmio.hex"), .SYNC_DMEM(1)) dut(
     .clk(clk), .reset(reset), .uart_rx_pin(rx), .buttons_n(buttons_n),
     .uart_tx_pin(tx), .pwm_pin(pwm), .buzzer(buzzer), .led_n(led_n)
   );

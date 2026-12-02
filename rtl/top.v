@@ -1,5 +1,5 @@
 module top #(
-  parameter PROGRAM = "program.hex"
+  parameter PROGRAM = "build/board.hex"
 )(
   input clk_27m, uart_rx_pin,
   input [1:0] buttons_n,

@@ -54,3 +54,38 @@ build/mmio.hex: asm/mmio.s build/rv32as
 test-mmio: build/mmio.hex $(CPU_RTL) $(MMIO_RTL) tb/tb_mmio.v
 	iverilog -s tb_mmio -o build/mmio.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_mmio.v
 	vvp build/mmio.vvp
+
+YOSYS ?= yosys
+NEXTPNR ?= nextpnr-himbaechel
+GOWIN_PACK ?= gowin_pack
+OPENFPGALOADER ?= openFPGALoader
+
+FPGA_RTL = $(CPU_RTL) $(MMIO_RTL) rtl/top.v
+FPGA_DEVICE = GW1NR-LV9QN88PC6/I5
+FPGA_FAMILY = GW1N-9C
+
+.DELETE_ON_ERROR:
+.PHONY: fpga program-fpga
+fpga: build/top.fs
+
+build/board.hex: asm/board.s build/rv32as
+	build/rv32as $< $@
+
+build/top.json: $(FPGA_RTL) build/board.hex
+	$(YOSYS) -Q -q -l build/synth.log -p 'read_verilog $(FPGA_RTL); synth_gowin -top top -json $@'
+
+build/pnr.json: build/top.json tangnano9k.cst
+	$(NEXTPNR) --json $< --write $@ --device $(FPGA_DEVICE) --vopt family=$(FPGA_FAMILY) --vopt cst=tangnano9k.cst --freq 27 --log build/pnr.log
+
+build/top.fs: build/pnr.json
+	$(GOWIN_PACK) -d $(FPGA_FAMILY) -o $@ $<
+
+program-fpga: build/top.fs
+	$(OPENFPGALOADER) -b tangnano9k $<
+
+.PHONY: test-board
+test-board: $(FPGA_RTL) build/board.hex tb/tb_top.v tb/tb_rv32i.v programs/rv32i.hex
+	iverilog -s tb_top -o build/board-test.vvp $(FPGA_RTL) tb/tb_top.v
+	vvp build/board-test.vvp
+	iverilog -s tb_rv32i -Ptb_rv32i.SYNC_DMEM=1 -o build/board-rv32i.vvp $(CPU_RTL) tb/tb_rv32i.v
+	vvp build/board-rv32i.vvp
