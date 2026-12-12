@@ -1,11 +1,14 @@
 module soc #(
   parameter PROGRAM = "program.hex",
   parameter CLK_HZ = 27000000,
-  parameter SYNC_DMEM = 0
+  parameter SYNC_DMEM = 0,
+  parameter PROGRAM_ADDR_BITS = 8,
+  parameter MIC_ENABLE = 0,
+  parameter MIC_RIGHT = 0
 )(
-  input clk, reset, uart_rx_pin,
+  input clk, reset, uart_rx_pin, mic_data,
   input [1:0] buttons_n,
-  output uart_tx_pin, pwm_pin,
+  output uart_tx_pin, pwm_pin, mic_clk,
   output reg buzzer,
   output [5:0] led_n
 );
@@ -18,6 +21,10 @@ module soc #(
   localparam [31:0] BUTTONS = 32'h10000018;
   localparam [31:0] BUZZER = 32'h1000001c;
 
+  localparam [31:0] MIC_STATUS = 32'h10000020, MIC_SAMPLE = 32'h10000024;
+
+  wire mic_ready;
+  wire signed [19:0] mic_sample;
   wire tx_busy, rx_ready;
   wire [7:0] rx_data;
   reg [5:0] leds;
@@ -28,7 +35,8 @@ module soc #(
   wire mmio_read, mmio_write;
   reg [31:0] read_data;
 
-  cpu #(.PROGRAM(PROGRAM), .MMIO_ENABLE(1), .SYNC_DMEM(SYNC_DMEM)) core(
+  cpu #(.PROGRAM(PROGRAM), .MMIO_ENABLE(1), .SYNC_DMEM(SYNC_DMEM),
+        .PROGRAM_ADDR_BITS(PROGRAM_ADDR_BITS)) core(
     .clk(clk), .reset(reset), .mmio_addr(addr), .mmio_write_data(write_data),
     .mmio_read(mmio_read), .mmio_write(mmio_write), .mmio_read_data(read_data)
   );
@@ -80,6 +88,19 @@ module soc #(
       buzzer <= write_data[0];
   end
 
+  generate
+    if (MIC_ENABLE) begin : audio
+      pdm_cic #(.RIGHT_CHANNEL(MIC_RIGHT)) microphone(
+        .clk(clk), .reset(reset), .pdm_data(mic_data), .pdm_clk(mic_clk),
+        .consume(mmio_read && addr == MIC_SAMPLE), .sample(mic_sample), .ready(mic_ready)
+      );
+    end else begin : no_audio
+      assign mic_clk = 1'b0;
+      assign mic_ready = 1'b0;
+      assign mic_sample = 20'sd0;
+    end
+  endgenerate
+
   always @(*) begin
     read_data = 32'd0;
     if (mmio_read) begin
@@ -91,6 +112,8 @@ module soc #(
         PWM_DUTY: read_data = {24'd0, duty};
         BUTTONS: read_data = {30'd0, pressed};
         BUZZER: read_data = {31'd0, buzzer};
+        MIC_STATUS: read_data = {31'd0, mic_ready};
+        MIC_SAMPLE: read_data = {{12{mic_sample[19]}}, mic_sample};
         default: begin end
       endcase
     end

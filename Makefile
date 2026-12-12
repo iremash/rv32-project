@@ -45,7 +45,7 @@ test-assembler: build/assembler-program.hex build/assembler-reference.hex
 	iverilog -s tb_cpu -Ptb_cpu.PROGRAM='"build/assembler-program.hex"' -o build/assembler-cpu.vvp $(CPU_RTL) tb/tb_cpu.v
 	vvp build/assembler-cpu.vvp
 
-MMIO_RTL = $(addprefix rtl/,soc.v uart_tx.v uart_rx.v timer_ms.v pwm.v debounce_button.v)
+MMIO_RTL = $(addprefix rtl/,soc.v uart_tx.v uart_rx.v timer_ms.v pwm.v debounce_button.v pdm_cic.v)
 
 .PHONY: test-mmio
 build/mmio.hex: asm/mmio.s build/rv32as
@@ -89,3 +89,48 @@ test-board: $(FPGA_RTL) build/board.hex tb/tb_top.v tb/tb_rv32i.v programs/rv32i
 	vvp build/board-test.vvp
 	iverilog -s tb_rv32i -Ptb_rv32i.SYNC_DMEM=1 -o build/board-rv32i.vvp $(CPU_RTL) tb/tb_rv32i.v
 	vvp build/board-rv32i.vvp
+
+.PHONY: programs fpga-alarm test-mic
+programs: $(addprefix build/,blink.hex hello.hex sunrise.hex alarm.hex)
+
+build/blink.hex build/hello.hex: build/%.hex: asm/%.s build/rv32as
+	build/rv32as $< $@
+
+build/sunrise.hex: asm/sunrise.s asm/gamma.s build/rv32as
+	cat asm/sunrise.s asm/gamma.s > build/sunrise.s
+	printf '\n.org 0x3fc\nnop\n' >> build/sunrise.s
+	build/rv32as build/sunrise.s $@
+
+build/alarm.hex: asm/alarm.s asm/gamma.s build/rv32as
+	cat asm/alarm.s asm/gamma.s > build/alarm.s
+	printf '\n.org 0x7fc\nnop\n' >> build/alarm.s
+	build/rv32as build/alarm.s $@
+
+fpga-alarm: build/alarm.fs
+
+build/alarm-top.json: $(FPGA_RTL) build/alarm.hex
+	$(YOSYS) -Q -q -l build/alarm-synth.log -p 'read_verilog $(FPGA_RTL); chparam -set PROGRAM "build/alarm.hex" -set PROGRAM_ADDR_BITS 9 -set MIC_ENABLE 1 top; synth_gowin -top top -json $@'
+
+build/alarm-pnr.json: build/alarm-top.json tangnano9k.cst
+	$(NEXTPNR) --json $< --write $@ --device $(FPGA_DEVICE) --vopt family=$(FPGA_FAMILY) --vopt cst=tangnano9k.cst --freq 27 --log build/alarm-pnr.log
+
+build/alarm.fs: build/alarm-pnr.json
+	$(GOWIN_PACK) -d $(FPGA_FAMILY) -o $@ $<
+
+build/pdm-stimulus.bin:
+	mkdir -p build
+	awk 'BEGIN { for (i = 0; i < 1024; ++i) print (i < 384 ? i % 2 : i < 640) + 0 }' > $@
+
+test-mic: build/pdm-stimulus.bin rtl/pdm_cic.v tb/tb_pdm_cic.v
+	iverilog -s tb_pdm_cic -o build/pdm-test.vvp rtl/pdm_cic.v tb/tb_pdm_cic.v
+	vvp build/pdm-test.vvp
+
+.PHONY: test-alarm
+test-alarm: $(CPU_RTL) $(MMIO_RTL) build/alarm.hex tb/tb_alarm.v
+	iverilog -s tb_alarm -o build/alarm-test.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_alarm.v
+	vvp build/alarm-test.vvp
+
+.PHONY: test-programs
+test-programs: programs $(CPU_RTL) $(MMIO_RTL) tb/tb_programs.v
+	iverilog -s tb_programs -o build/programs-test.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_programs.v
+	vvp build/programs-test.vvp

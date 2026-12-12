@@ -30,3 +30,9 @@ IO_LOC "pwm_pin" 25;
 IO_PORT "pwm_pin" IO_TYPE=LVCMOS33 DRIVE=4;
 IO_LOC "buzzer" 26;
 IO_PORT "buzzer" IO_TYPE=LVCMOS33 DRIVE=4;
+
+// Optional microphone interface on J5, 3.3 V logic.
+IO_LOC "mic_clk" 27;
+IO_PORT "mic_clk" IO_TYPE=LVCMOS33 DRIVE=4;
+IO_LOC "mic_data" 28;
+IO_PORT "mic_data" IO_TYPE=LVCMOS33;

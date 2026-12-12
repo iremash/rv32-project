@@ -1,7 +1,8 @@
 module cpu #(
   parameter PROGRAM = "program.hex",
   parameter MMIO_ENABLE = 0,
-  parameter SYNC_DMEM = 0
+  parameter SYNC_DMEM = 0,
+  parameter PROGRAM_ADDR_BITS = 8
 )(
   input clk, reset,
   output [31:0] mmio_addr, mmio_write_data,
@@ -82,7 +83,7 @@ module cpu #(
     end
   end
 
-  imem #(.PROGRAM(PROGRAM)) instructions(.pc(pc), .inst(inst));
+  imem #(.PROGRAM(PROGRAM), .ADDR_BITS(PROGRAM_ADDR_BITS)) instructions(.pc(pc), .inst(inst));
   immgen immediates(.inst(inst), .imm(imm));
   control decoder(
     .opcode(inst[6:0]), .funct3(funct3), .inst30(inst[30]),
