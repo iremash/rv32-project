@@ -130,6 +130,13 @@ test-alarm: $(CPU_RTL) $(MMIO_RTL) build/alarm.hex tb/tb_alarm.v
 	iverilog -s tb_alarm -o build/alarm-test.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_alarm.v
 	vvp build/alarm-test.vvp
 
+.PHONY: host-tool
+host-tool: build/sunrise-log
+
+build/sunrise-log: host/sunrise_log.c
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -pedantic $(LDFLAGS) -o $@ $< $(LDLIBS)
+
 .PHONY: test-irq
 build/irq.hex: asm/irq.s build/rv32as
 	build/rv32as $< $@
