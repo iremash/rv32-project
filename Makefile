@@ -10,7 +10,7 @@ run-%: rtl/%.v tb/tb_%.v
 wave-%:
 	gtkwave build/$*.vcd
 
-CPU_RTL = $(addprefix rtl/,cpu.v imem.v dmem.v branch_compare.v control.v immgen.v regfile.v alu.v)
+CPU_RTL = $(addprefix rtl/,cpu.v imem.v dmem.v branch_compare.v control.v immgen.v regfile.v alu.v machine_csr.v)
 
 .PHONY: all run-cpu
 run-cpu: $(CPU_RTL) tb/tb_cpu.v program.hex
@@ -129,6 +129,14 @@ test-mic: build/pdm-stimulus.bin rtl/pdm_cic.v tb/tb_pdm_cic.v
 test-alarm: $(CPU_RTL) $(MMIO_RTL) build/alarm.hex tb/tb_alarm.v
 	iverilog -s tb_alarm -o build/alarm-test.vvp $(CPU_RTL) $(MMIO_RTL) tb/tb_alarm.v
 	vvp build/alarm-test.vvp
+
+.PHONY: test-irq
+build/irq.hex: asm/irq.s build/rv32as
+	build/rv32as $< $@
+
+test-irq: $(CPU_RTL) build/irq.hex tb/tb_irq.v
+	iverilog -s tb_irq -o build/irq-test.vvp $(CPU_RTL) tb/tb_irq.v
+	vvp build/irq-test.vvp
 
 .PHONY: test-programs
 test-programs: programs $(CPU_RTL) $(MMIO_RTL) tb/tb_programs.v

@@ -412,8 +412,36 @@ static uint32_t fence_mask(const Assembly *assembly, const char *text)
     return mask;
 }
 
+static uint32_t csr_address(const Assembly *assembly, const char *name)
+{
+    static const struct {
+        const char *name;
+        uint32_t address;
+    } names[] = {
+        {"mstatus", 0x300}, {"mie", 0x304}, {"mtvec", 0x305},
+        {"mepc", 0x341}, {"mcause", 0x342}
+    };
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+        if (!strcmp(name, names[i].name))
+            return names[i].address;
+    }
+    return field(assembly, number(assembly, name), 0, 0xfff, 0xfff);
+}
+
 static uint32_t encode(const Assembly *assembly, Operation op, uint32_t pc)
 {
+    if (!strcmp(op.name, "csrrw") || !strcmp(op.name, "csrrs")) {
+        expect(assembly, op, 3);
+        uint32_t rd = reg(assembly, op.operands[0]);
+        uint32_t csr = csr_address(assembly, op.operands[1]);
+        uint32_t rs1 = reg(assembly, op.operands[2]);
+        uint32_t funct3 = !strcmp(op.name, "csrrw") ? 1 : 2;
+        return (csr << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | 0x73;
+    }
+    if (!strcmp(op.name, "mret")) {
+        expect(assembly, op, 0);
+        return 0x30200073;
+    }
     if (!strcmp(op.name, ".word")) {
         expect(assembly, op, 1);
         const Label *label = find_label(assembly, op.operands[0]);

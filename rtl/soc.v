@@ -4,7 +4,8 @@ module soc #(
   parameter SYNC_DMEM = 0,
   parameter PROGRAM_ADDR_BITS = 8,
   parameter MIC_ENABLE = 0,
-  parameter MIC_RIGHT = 0
+  parameter MIC_RIGHT = 0,
+  parameter MACHINE_IRQ = 0
 )(
   input clk, reset, uart_rx_pin, mic_data,
   input [1:0] buttons_n,
@@ -34,10 +35,32 @@ module soc #(
   wire [31:0] addr, write_data;
   wire mmio_read, mmio_write;
   reg [31:0] read_data;
+  wire timer_event, button_event;
+  generate
+    if (MACHINE_IRQ) begin : events
+      reg [31:0] previous_ms;
+      reg [1:0] previous_buttons;
+      always @(posedge clk) begin
+        if (reset) begin
+          previous_ms <= 0;
+          previous_buttons <= 0;
+        end else begin
+          previous_ms <= milliseconds;
+          previous_buttons <= pressed;
+        end
+      end
+      assign timer_event = milliseconds != previous_ms;
+      assign button_event = |(pressed & ~previous_buttons);
+    end else begin : no_events
+      assign timer_event = 1'b0;
+      assign button_event = 1'b0;
+    end
+  endgenerate
 
   cpu #(.PROGRAM(PROGRAM), .MMIO_ENABLE(1), .SYNC_DMEM(SYNC_DMEM),
-        .PROGRAM_ADDR_BITS(PROGRAM_ADDR_BITS)) core(
-    .clk(clk), .reset(reset), .mmio_addr(addr), .mmio_write_data(write_data),
+        .PROGRAM_ADDR_BITS(PROGRAM_ADDR_BITS), .MACHINE_IRQ(MACHINE_IRQ)) core(
+    .clk(clk), .reset(reset), .timer_event(timer_event), .button_event(button_event),
+    .mmio_addr(addr), .mmio_write_data(write_data),
     .mmio_read(mmio_read), .mmio_write(mmio_write), .mmio_read_data(read_data)
   );
 
