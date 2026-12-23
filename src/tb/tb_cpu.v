@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module tb_cpu #(parameter PROGRAM = "program.hex");
+module tb_cpu #(parameter PROGRAM = "src/program.hex");
   reg clk = 0;
   reg reset = 1;
   cpu #(.PROGRAM(PROGRAM)) dut(.clk(clk), .reset(reset));
@@ -70,7 +70,7 @@ module tb_cpu #(parameter PROGRAM = "program.hex");
     if (dut.registers.regs[1] !== 32'd5 ||
         dut.registers.regs[3] !== 32'h12345000 ||
         dut.registers.regs[4] !== 32'h00001010)
-      $fatal(1, "program.hex final registers");
+      $fatal(1, "src/program.hex final registers");
     if (dut.registers.regs[2] !== 32'd5) $fatal(1, "sw/lw round trip");
 
     dut.instructions.mem[3] = 32'hfff00193; // addi x3, x0, -1

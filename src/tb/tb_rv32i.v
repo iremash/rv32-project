@@ -3,7 +3,7 @@ module tb_rv32i #(parameter SYNC_DMEM = 0);
   reg clk = 0;
   reg reset = 1;
   reg [31:0] result;
-  cpu #(.PROGRAM("programs/rv32i.hex"), .SYNC_DMEM(SYNC_DMEM)) dut(.clk(clk), .reset(reset));
+  cpu #(.PROGRAM("src/programs/rv32i.hex"), .SYNC_DMEM(SYNC_DMEM)) dut(.clk(clk), .reset(reset));
 
   always #5 clk = !clk;
 

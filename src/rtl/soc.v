@@ -1,5 +1,5 @@
 module soc #(
-  parameter PROGRAM = "program.hex",
+  parameter PROGRAM = "src/program.hex",
   parameter CLK_HZ = 27000000,
   parameter SYNC_DMEM = 0,
   parameter PROGRAM_ADDR_BITS = 8,

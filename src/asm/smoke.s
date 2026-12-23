@@ -1,4 +1,4 @@
-    # Source for the six hand-encoded instructions in program.hex.
+    # Source for the six hand-encoded instructions in src/program.hex.
     li ra, 5
     sw ra, 0(zero)
     lw sp, 0(zero)

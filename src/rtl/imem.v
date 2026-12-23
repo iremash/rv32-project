@@ -1,6 +1,6 @@
 module imem #(
   parameter ADDR_BITS = 8,
-  parameter PROGRAM = "program.hex"
+  parameter PROGRAM = "src/program.hex"
 )(
   input [31:0] pc,
   output [31:0] inst
